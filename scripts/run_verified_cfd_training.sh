@@ -25,11 +25,12 @@ PY
 # Actual transformed dataset validation before loading large weights.
 JAX_PLATFORMS=cpu .venv/bin/python scripts/check_verified_cfd_data.py --runs $(seq "$START_R" "$END_R") > "$LOG/data_check.json"
 run_train() {
-  local cfg="$1" run="$2" steps="$3" target link save_interval keep_period
+  local cfg="$1" run="$2" steps="$3" target link provenance save_interval keep_period
   save_interval="$steps"
   keep_period="$steps"
   if [[ "$steps" == 30000 ]]; then save_interval=1000; keep_period=5000; fi
   target="$SSD/$cfg/$run"
+  provenance="${target}.provenance"
   link="$PWD/checkpoints/$cfg/$run"
   mkdir -p "$(dirname "$target")" "$(dirname "$link")"
   if [[ -L "$link" ]]; then [[ "$(readlink "$link")" == "$target" ]];
@@ -43,13 +44,13 @@ run_train() {
     fi
     local wandb=(--no-wandb-enabled)
     if [[ "$steps" == 30000 ]]; then wandb=(--wandb-enabled); fi
-    mkdir -p "$target"
-    if [[ ! -f "$target/CODE_START_COMMIT.txt" ]]; then
-      git rev-parse HEAD > "$target/CODE_START_COMMIT.txt"
-      cp "$PROTOCOL" "$target/EXPERIMENT_PROTOCOL.md"
-      cp "$DATA/manifest.json" "$target/VERIFIED_DATA_MANIFEST.json"
-      cp "$LOG/data_check.json" "$target/DATA_CHECK.json"
-      printf 'config=%s\nrun=%s\nbase=pi0_base\nnum_workers=%s\nprotocol=%s\n' "$cfg" "$run" "${OPENPI_NUM_WORKERS:-2}" "$PROTOCOL" > "$target/RUN_LABEL.txt"
+    mkdir -p "$provenance"
+    if [[ ! -f "$provenance/CODE_START_COMMIT.txt" ]]; then
+      git rev-parse HEAD > "$provenance/CODE_START_COMMIT.txt"
+      cp "$PROTOCOL" "$provenance/EXPERIMENT_PROTOCOL.md"
+      cp "$DATA/manifest.json" "$provenance/VERIFIED_DATA_MANIFEST.json"
+      cp "$LOG/data_check.json" "$provenance/DATA_CHECK.json"
+      printf 'config=%s\nrun=%s\nbase=pi0_base\nnum_workers=%s\nprotocol=%s\n' "$cfg" "$run" "${OPENPI_NUM_WORKERS:-2}" "$PROTOCOL" > "$provenance/RUN_LABEL.txt"
     fi
     echo "TRAINING $run" > "$LOG/STATUS"
     if [[ -f "$LOG/train_$run.log" ]]; then
@@ -66,6 +67,7 @@ run_train() {
       --log-interval 1 "${wandb[@]}" "${resume[@]}" > "$LOG/train_$run.log" 2>&1
   fi
   test -f "$target/$((steps-1))/_CHECKPOINT_METADATA"
+  cp "$provenance/"* "$target/"
   # Reject nonfinite optimizer/loss traces rather than queue the full experiment.
   .venv/bin/python - "$LOG/train_$run.log" <<'PY'
 import re,sys
