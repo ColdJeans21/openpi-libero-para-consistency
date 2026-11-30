@@ -99,10 +99,14 @@ def test_triplets_keep_training_synonym_and_verified_negative_distinct(tmp_path,
     tokens = {"original": 1, "alternate": 3, "synonym": 2, "other synonym": 4}
 
     def transform(rows, *_args, **_kwargs):
+        # The actual DeltaActions transform edits its action array in place.
+        # Re-tokenizing a synonym must never apply that transform twice.
+        for row in rows:
+            row["actions"] -= 0.5
         return [
             {
                 **r,
-                "actions": np.pad(2 * r["actions"] - 1, ((0, 0), (0, 25))),
+                "actions": np.pad(2 * r["actions"], ((0, 0), (0, 25))),
                 "tokenized_prompt": np.array([tokens[r["prompt"]]]),
                 "tokenized_prompt_mask": np.array([True]),
                 "tokenized_prompt_alt": np.array([tokens[r["prompt_alt"]]]),

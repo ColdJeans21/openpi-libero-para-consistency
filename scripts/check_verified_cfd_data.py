@@ -22,6 +22,17 @@ def main():
     from openpi.training.verified_pairs import MixedVerifiedPairs
 
     mixed = MixedVerifiedPairs(base, dc.verified_pair_dataset_path, dc)
+    if c.model.verified_triplet_training:
+        reference = config.get_config("pi0_libero_goal_verified_r2")
+        reference_dc = reference.data.create(reference.assets_dirs, reference.model)
+        old = MixedVerifiedPairs([], reference_dc.verified_pair_dataset_path, reference_dc)
+        assert len(mixed.pairs) == len(old.pairs)
+        for actual, previous in zip(mixed.pairs, old.pairs, strict=True):
+            for field in ("actions", "paired_actions", "state", "tokenized_prompt"):
+                np.testing.assert_array_equal(actual[field], previous[field])
+            np.testing.assert_array_equal(actual["tokenized_prompt_third"], previous["tokenized_prompt_alt"])
+            for camera in actual["image"]:
+                np.testing.assert_array_equal(actual["image"][camera], previous["image"][camera])
     counts = []
     for i in range(16):
         sample = mixed[i]
@@ -54,6 +65,7 @@ def main():
             {
                 "runs": runs,
                 "verified_triplet_training": c.model.verified_triplet_training,
+                "all_verified_action_labels_match_r2": c.model.verified_triplet_training,
                 "training_paraphrases_sha256": hashlib.sha256(Path(dc.paired_prompt_path).read_bytes()).hexdigest(),
                 "base_samples": len(base),
                 "mixed_pairs": len(mixed),

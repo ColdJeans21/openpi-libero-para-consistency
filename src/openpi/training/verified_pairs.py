@@ -72,8 +72,10 @@ class MixedVerifiedPairs:
                     positive = candidates[(len(self.pairs) // 2 + int(reverse)) % len(candidates)]
                     third_tokens = first["tokenized_prompt_alt"]
                     third_mask = first["tokenized_prompt_alt_mask"]
+                    # DeltaActions mutates its input array in place. Reuse the
+                    # original label, not the already transformed raw buffer.
                     first = transform_dataset(
-                        [{**raw, "prompt_alt": positive}],
+                        [{**raw, "prompt_alt": positive, "actions": action.copy()}],
                         data_config,
                         skip_norm_stats=skip_norm_stats,
                     )[0]
