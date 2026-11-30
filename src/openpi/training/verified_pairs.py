@@ -17,6 +17,13 @@ class MixedVerifiedPairs:
         from openpi.training.data_loader import transform_dataset
 
         self.base = base
+        self.triplets = getattr(data_config, "verified_triplet_training", False)
+        paraphrases = None
+        if self.triplets:
+            prompt_path = Path(data_config.paired_prompt_path)
+            if not prompt_path.is_absolute():
+                prompt_path = Path(__file__).resolve().parents[3] / prompt_path
+            paraphrases = json.loads(prompt_path.read_text())["paraphrases"]
         root = Path(root)
         manifest = json.loads((root / "manifest.json").read_text())
         if manifest.get("schema_version") != 2 or not manifest.get("completed"):
@@ -58,6 +65,20 @@ class MixedVerifiedPairs:
                 second = {**raw, "actions": alt.copy()}
                 transformed = transform_dataset([raw, second], data_config, skip_norm_stats=skip_norm_stats)
                 first, second = transformed[0], transformed[1]
+                if self.triplets:
+                    candidates = paraphrases[prompt]
+                    if not candidates:
+                        raise ValueError(f"Missing independent training paraphrase for {prompt}")
+                    positive = candidates[(len(self.pairs) // 2 + int(reverse)) % len(candidates)]
+                    third_tokens = first["tokenized_prompt_alt"]
+                    third_mask = first["tokenized_prompt_alt_mask"]
+                    first = transform_dataset(
+                        [{**raw, "prompt_alt": positive}],
+                        data_config,
+                        skip_norm_stats=skip_norm_stats,
+                    )[0]
+                    first["tokenized_prompt_third"] = third_tokens
+                    first["tokenized_prompt_third_mask"] = third_mask
                 first["paired_actions"] = second["actions"]
                 first["pair_is_negative"] = np.asarray(1, dtype=np.bool_)
                 self.pairs.append(first)
@@ -74,6 +95,10 @@ class MixedVerifiedPairs:
             data = dict(self.base[(block * 7 + slot) % len(self.base)])
             data["paired_actions"] = data["actions"]
             data["pair_is_negative"] = np.asarray(0, dtype=np.bool_)
+            if self.triplets:
+                # Static-shape placeholder only; no negative FM/difference gradient.
+                data["tokenized_prompt_third"] = data["tokenized_prompt"]
+                data["tokenized_prompt_third_mask"] = data["tokenized_prompt_mask"]
         # Observations.from_dict normalizes images in place; keep cached samples immutable.
         import copy
 

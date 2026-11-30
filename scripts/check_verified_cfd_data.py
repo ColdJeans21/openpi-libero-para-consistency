@@ -1,5 +1,6 @@
 """Validate the real normalized mixed dataset before allocating training GPUs."""
 
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -11,7 +12,10 @@ from openpi.training import data_loader
 
 
 def main():
-    c = config.get_config("pi0_libero_goal_verified_r0")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--runs", type=int, nargs="+", default=[0, 1, 2], choices=range(5))
+    runs = parser.parse_args().runs
+    c = config.get_config(f"pi0_libero_goal_verified_r{runs[0]}")
     dc = c.data.create(c.assets_dirs, c.model)
     base = data_loader.create_torch_dataset(dc, c.model.action_horizon, c.model)
     base = data_loader.transform_dataset(base, dc)
@@ -29,9 +33,17 @@ def main():
         if not negative:
             np.testing.assert_array_equal(sample["actions"], sample["paired_actions"])
         assert sample["tokenized_prompt_alt"].shape == sample["tokenized_prompt"].shape
+        if c.model.verified_triplet_training:
+            assert sample["tokenized_prompt_third"].shape == sample["tokenized_prompt"].shape
+            if negative:
+                assert not np.array_equal(sample["tokenized_prompt"], sample["tokenized_prompt_third"])
+                assert not np.array_equal(sample["tokenized_prompt_alt"], sample["tokenized_prompt_third"])
+                assert not np.array_equal(sample["tokenized_prompt"], sample["tokenized_prompt_alt"])
+            else:
+                np.testing.assert_array_equal(sample["tokenized_prompt"], sample["tokenized_prompt_third"])
     assert sum(counts) == 2
     # Every run must have literally equal data configuration; losses are the only switches.
-    for r in (1, 2):
+    for r in runs[1:]:
         other = config.get_config(f"pi0_libero_goal_verified_r{r}")
         assert c.data == other.data
         assert c.batch_size == other.batch_size
@@ -40,6 +52,9 @@ def main():
     print(
         json.dumps(
             {
+                "runs": runs,
+                "verified_triplet_training": c.model.verified_triplet_training,
+                "training_paraphrases_sha256": hashlib.sha256(Path(dc.paired_prompt_path).read_bytes()).hexdigest(),
                 "base_samples": len(base),
                 "mixed_pairs": len(mixed),
                 "counterfactual_orientations": len(mixed.pairs),

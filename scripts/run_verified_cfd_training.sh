@@ -5,12 +5,14 @@ cd /home/gml/xz/openpi
 PHASE="${1:-all}"
 [[ "$PHASE" =~ ^(smoke|all)$ ]]
 START_R="${START_R:-0}"
-[[ "$START_R" =~ ^[012]$ ]]
-LOG=logs/verified_cfd_v2
+END_R="${END_R:-2}"
+[[ "$START_R" =~ ^[01234]$ && "$END_R" =~ ^[01234]$ && "$START_R" -le "$END_R" ]]
+LOG="${VERIFIED_LOG_DIR:-logs/verified_cfd_v2}"
+PROTOCOL="${VERIFIED_PROTOCOL:-examples/libero_triplets/verified_protocol_v2.md}"
 DATA=/data/openpi_triplets/verified_initial_pairs_v2
 SSD=/data/openpi_checkpoints
-mkdir -p "$LOG"
-exec 9>"$LOG/runner.lock"
+mkdir -p "$LOG" logs/verified_cfd_v2
+exec 9>logs/verified_cfd_v2/runner.lock
 flock 9
 trap 'echo FAILED_CHECK_LOGS > "$LOG/STATUS"' ERR
 [[ "$(findmnt -n -o TARGET --target "$SSD")" == /data ]]
@@ -21,7 +23,7 @@ m=json.load(open(sys.argv[1]))
 assert m['completed'] and len(m['shards']) >= 20
 PY
 # Actual transformed dataset validation before loading large weights.
-JAX_PLATFORMS=cpu .venv/bin/python scripts/check_verified_cfd_data.py > "$LOG/data_check.json"
+JAX_PLATFORMS=cpu .venv/bin/python scripts/check_verified_cfd_data.py --runs $(seq "$START_R" "$END_R") > "$LOG/data_check.json"
 run_train() {
   local cfg="$1" run="$2" steps="$3" target link save_interval keep_period
   save_interval="$steps"
@@ -41,6 +43,14 @@ run_train() {
     fi
     local wandb=(--no-wandb-enabled)
     if [[ "$steps" == 30000 ]]; then wandb=(--wandb-enabled); fi
+    mkdir -p "$target"
+    if [[ ! -f "$target/CODE_START_COMMIT.txt" ]]; then
+      git rev-parse HEAD > "$target/CODE_START_COMMIT.txt"
+      cp "$PROTOCOL" "$target/EXPERIMENT_PROTOCOL.md"
+      cp "$DATA/manifest.json" "$target/VERIFIED_DATA_MANIFEST.json"
+      cp "$LOG/data_check.json" "$target/DATA_CHECK.json"
+      printf 'config=%s\nrun=%s\nbase=pi0_base\nnum_workers=%s\nprotocol=%s\n' "$cfg" "$run" "${OPENPI_NUM_WORKERS:-2}" "$PROTOCOL" > "$target/RUN_LABEL.txt"
+    fi
     echo "TRAINING $run" > "$LOG/STATUS"
     if [[ -f "$LOG/train_$run.log" ]]; then
       cp "$LOG/train_$run.log" "$LOG/train_$run.log.before_$(date +%Y%m%d_%H%M%S)"
@@ -63,16 +73,16 @@ s=open(sys.argv[1]).read()
 assert re.search(r'Step \d+:',s), 'No training-step metrics'
 assert not re.search(r'(?:loss[^:=,]*|grad_norm)\s*[:=]\s*(?:nan|inf)\b',s,re.I), 'Nonfinite training metrics'
 PY
-  cp examples/libero_triplets/verified_protocol_v2.md "$target/EXPERIMENT_PROTOCOL.md"
+  cp "$PROTOCOL" "$target/EXPERIMENT_PROTOCOL.md"
   cp "$DATA/manifest.json" "$target/VERIFIED_DATA_MANIFEST.json"
   cp "$LOG/data_check.json" "$target/DATA_CHECK.json"
   git rev-parse HEAD > "$target/CODE_COMMIT.txt"
   git diff -- src/openpi scripts examples/libero_triplets > "$target/WORKTREE.patch"
   nvidia-smi > "$target/GPU.txt"
-  printf 'config=%s\nrun=%s\nbase=pi0_base\n' "$cfg" "$run" > "$target/RUN_LABEL.txt"
+  printf 'config=%s\nrun=%s\nbase=pi0_base\nnum_workers=%s\nprotocol=%s\n' "$cfg" "$run" "${OPENPI_NUM_WORKERS:-2}" "$PROTOCOL" > "$target/RUN_LABEL.txt"
 }
-for r in 0 1 2; do
-  (( r >= START_R )) || continue
+for r in 0 1 2 3 4; do
+  (( r >= START_R && r <= END_R )) || continue
   cfg="pi0_libero_goal_verified_r$r"
   run="verified_r${r}_smoke20"
   if [[ ! -f "$SSD/$cfg/$run/SMOKE_PASSED" ]]; then
@@ -82,8 +92,8 @@ for r in 0 1 2; do
 done
 echo ALL_GPU_SMOKES_PASSED > "$LOG/STATUS"
 [[ "$PHASE" == all ]] || exit 0
-for r in 0 1 2; do
-  (( r >= START_R )) || continue
+for r in 0 1 2 3 4; do
+  (( r >= START_R && r <= END_R )) || continue
   cfg="pi0_libero_goal_verified_r$r"
   run="verified_r${r}_30k"
   run_train "$cfg" "$run" 30000
@@ -95,5 +105,5 @@ for r in 0 1 2; do
   python3 scripts/summarize_language_experiments.py
   # Report generation reads raw summaries and leaves missing scores blank.
 done
-echo R0_R1_R2_TRAIN_AND_EVAL_COMPLETE > "$LOG/STATUS"
+echo "R${START_R}_THROUGH_R${END_R}_TRAIN_AND_EVAL_COMPLETE" > "$LOG/STATUS"
 python3 scripts/summarize_language_experiments.py

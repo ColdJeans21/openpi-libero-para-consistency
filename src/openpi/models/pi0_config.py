@@ -42,6 +42,7 @@ class Pi0Config(_model.BaseModelConfig):
     # paraphrase branch to match a stop-gradient canonical velocity prediction.
     paired_loss_mode: str = "symmetric_fm"
     verified_pair_training: bool = False
+    verified_triplet_training: bool = False
     differential_loss_weight: float = 0.0
 
     # Opt-in factorized velocity: visual/state flow + U(visual/state flow) z(text).
@@ -76,6 +77,8 @@ class Pi0Config(_model.BaseModelConfig):
             raise ValueError("Verified pairs require paired original Pi0")
         if self.differential_loss_weight and not self.verified_pair_training:
             raise ValueError("Differential loss requires verified pairs")
+        if self.verified_triplet_training and not self.verified_pair_training:
+            raise ValueError("Verified triplets require verified_pair_training")
         if self.consistency_loss_weight < 0:
             raise ValueError("consistency_loss_weight must be non-negative")
         if self.consistency_loss_weight > 0 and not self.paired_prompt_training:
@@ -158,6 +161,16 @@ class Pi0Config(_model.BaseModelConfig):
                 paired_actions=(
                     jax.ShapeDtypeStruct([batch_size, self.action_horizon, self.action_dim], jnp.float32)
                     if self.verified_pair_training
+                    else None
+                ),
+                tokenized_prompt_third=(
+                    jax.ShapeDtypeStruct([batch_size, self.max_token_len], jnp.int32)
+                    if self.verified_triplet_training
+                    else None
+                ),
+                tokenized_prompt_third_mask=(
+                    jax.ShapeDtypeStruct([batch_size, self.max_token_len], bool)
+                    if self.verified_triplet_training
                     else None
                 ),
                 pair_is_negative=(

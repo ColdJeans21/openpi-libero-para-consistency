@@ -117,6 +117,7 @@ class DataConfig:
     # The original LIBERO repo_id is retained solely for normalization assets.
     triplet_dataset_path: str | None = None
     verified_pair_dataset_path: str | None = None
+    verified_triplet_training: bool = False
 
     # If non-empty, only episodes whose task text occurs in this list are loaded.
     task_filter: Sequence[str] = ()
@@ -785,10 +786,44 @@ def _verified_cfd_config(name: str, teacher: float, differential: float) -> Trai
     )
 
 
+def _verified_triplet_config(name: str, *, language_head: bool) -> TrainConfig:
+    base = _verified_cfd_config(name, 1.0, 0.1)
+    model = dataclasses.replace(
+        base.model,
+        verified_triplet_training=True,
+        language_cross_attention=language_head,
+        language_cross_attention_gate="fixed",
+    )
+    return dataclasses.replace(
+        base,
+        model=model,
+        freeze_filter=model.get_freeze_filter(),
+        num_workers=0,
+        data=dataclasses.replace(
+            base.data,
+            base_config=dataclasses.replace(
+                base.data.base_config,
+                verified_triplet_training=True,
+            ),
+        ),
+        policy_metadata={
+            **base.policy_metadata,
+            "study": "verified_triplet_r3_r4",
+            "objective": "fm1_plus_masked_fm3_plus_teacher12_plus_diff13",
+            "verified_triplet_training": True,
+            "language_cross_attention": language_head,
+            "language_gate": "fixed" if language_head else "none",
+            "fm_coefficient": 1.0,
+        },
+    )
+
+
 _CONFIGS = [
     _verified_cfd_config("pi0_libero_goal_verified_r0", 0.0, 0.0),
     _verified_cfd_config("pi0_libero_goal_verified_r1", 1.0, 0.0),
     _verified_cfd_config("pi0_libero_goal_verified_r2", 1.0, 0.1),
+    _verified_triplet_config("pi0_libero_goal_verified_r3", language_head=False),
+    _verified_triplet_config("pi0_libero_goal_verified_r4", language_head=True),
     _semantic_interface_config("pi0_libero_goal_semantic_fm", 0.0),
     _semantic_interface_config("pi0_libero_goal_semantic_teacher", 1.0),
     _semantic_residual_config("pi0_libero_goal_teacher_prefix_control", enabled=False),

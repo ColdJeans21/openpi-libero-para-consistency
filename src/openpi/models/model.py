@@ -105,6 +105,9 @@ class Observation(Generic[ArrayT]):
     # continues to use tokenized_prompt and leaves these fields unset.
     tokenized_prompt_alt: at.Int[ArrayT, "*b l"] | None = None
     tokenized_prompt_alt_mask: at.Bool[ArrayT, "*b l"] | None = None
+    # R3/R4: verified different-goal prompt; alt remains the synonymous prompt.
+    tokenized_prompt_third: at.Int[ArrayT, "*b l"] | None = None
+    tokenized_prompt_third_mask: at.Bool[ArrayT, "*b l"] | None = None
 
     # Training-only, already normalized/padded paired action label and edge type.
     paired_actions: at.Float[ArrayT, "*b ah ad"] | None = None
@@ -129,6 +132,8 @@ class Observation(Generic[ArrayT]):
             raise ValueError("tokenized_prompt and tokenized_prompt_mask must be provided together.")
         if ("tokenized_prompt_alt" in data) != ("tokenized_prompt_alt_mask" in data):
             raise ValueError("tokenized_prompt_alt and tokenized_prompt_alt_mask must be provided together.")
+        if ("tokenized_prompt_third" in data) != ("tokenized_prompt_third_mask" in data):
+            raise ValueError("Third prompt and mask must be provided together.")
         # If images are uint8, convert them to [-1, 1] float32.
         for key in data["image"]:
             if data["image"][key].dtype == np.uint8:
@@ -143,6 +148,8 @@ class Observation(Generic[ArrayT]):
             tokenized_prompt_mask=data.get("tokenized_prompt_mask"),
             tokenized_prompt_alt=data.get("tokenized_prompt_alt"),
             tokenized_prompt_alt_mask=data.get("tokenized_prompt_alt_mask"),
+            tokenized_prompt_third=data.get("tokenized_prompt_third"),
+            tokenized_prompt_third_mask=data.get("tokenized_prompt_third_mask"),
             paired_actions=data.get("paired_actions"),
             pair_is_negative=data.get("pair_is_negative"),
             semantic_features=data.get("semantic_features"),
@@ -228,6 +235,8 @@ def preprocess_observation(
         tokenized_prompt_mask=observation.tokenized_prompt_mask,
         tokenized_prompt_alt=observation.tokenized_prompt_alt,
         tokenized_prompt_alt_mask=observation.tokenized_prompt_alt_mask,
+        tokenized_prompt_third=observation.tokenized_prompt_third,
+        tokenized_prompt_third_mask=observation.tokenized_prompt_third_mask,
         paired_actions=observation.paired_actions,
         pair_is_negative=observation.pair_is_negative,
         semantic_features=observation.semantic_features,

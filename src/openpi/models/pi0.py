@@ -152,6 +152,7 @@ class Pi0(_model.BaseModel):
         self.consistency_loss_weight = config.consistency_loss_weight
         self.paired_loss_mode = config.paired_loss_mode
         self.verified_pair_training = config.verified_pair_training
+        self.verified_triplet_training = config.verified_triplet_training
         self.differential_loss_weight = config.differential_loss_weight
         self.semantic_rank = config.semantic_rank
         self.semantic_preserve_prompt = config.semantic_preserve_prompt
@@ -434,6 +435,53 @@ class Pi0(_model.BaseModel):
             alt = observation.paired_actions
             paired = self._make_paired_observation(observation)
             x_alt = time_expanded * noise + (1 - time_expanded) * alt
+            if self.verified_triplet_training:
+                from openpi.models.verified_flow import verified_triplet_losses
+
+                if observation.tokenized_prompt_third is None or observation.tokenized_prompt_third_mask is None:
+                    raise ValueError("Verified triplet third prompt is missing")
+                third = jax.tree.map(lambda x: x[: actions.shape[0]], paired).replace(
+                    tokenized_prompt=observation.tokenized_prompt_third,
+                    tokenized_prompt_mask=observation.tokenized_prompt_third_mask,
+                )
+                tripled = jax.tree.map(lambda a, b: jnp.concatenate([a, b]), paired, third)
+                # Rematerialize these extra passes to fit the same logical batch
+                # on two 24GB GPUs; this changes compute cost, not the objective.
+                predict = jax.checkpoint(self._predict_velocity)
+                v1, v2, v3 = jnp.split(
+                    predict(
+                        tripled,
+                        jnp.concatenate([x_t, x_t, x_alt]),
+                        jnp.concatenate([time, time, time]),
+                    ),
+                    3,
+                )
+                endpoint_pair = self._make_paired_observation(
+                    observation.replace(
+                        tokenized_prompt_alt=observation.tokenized_prompt_third,
+                        tokenized_prompt_alt_mask=observation.tokenized_prompt_third_mask,
+                    )
+                )
+                end1, end3 = jnp.split(
+                    predict(
+                        endpoint_pair,
+                        jnp.concatenate([noise, noise]),
+                        jnp.ones((2 * actions.shape[0],)),
+                    ),
+                    2,
+                )
+                return verified_triplet_losses(
+                    v1,
+                    v2,
+                    v3,
+                    u_t,
+                    noise - alt,
+                    end1,
+                    end3,
+                    observation.pair_is_negative,
+                    self.consistency_loss_weight,
+                    self.differential_loss_weight,
+                )
             velocity = self._predict_velocity(paired, jnp.concatenate([x_t, x_alt]), jnp.concatenate([time, time]))
             v, v_alt = jnp.split(velocity, 2)
             # Extra same-coordinate endpoint pass only for R2. Random-time FM is

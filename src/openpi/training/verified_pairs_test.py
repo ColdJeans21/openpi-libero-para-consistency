@@ -86,3 +86,44 @@ def test_rejects_failed_branch_and_changed_shard(tmp_path):
     (tmp_path / m["shards"][0]).write_bytes(b"corrupted")
     with pytest.raises(ValueError, match="changed"):
         MixedVerifiedPairs([], tmp_path, None)
+
+
+def test_triplets_keep_training_synonym_and_verified_negative_distinct(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from openpi.training import data_loader
+
+    fixture_data(tmp_path)
+    bank = tmp_path / "training_paraphrases.json"
+    bank.write_text(json.dumps({"paraphrases": {"original": ["synonym"], "alternate": ["other synonym"]}}))
+    tokens = {"original": 1, "alternate": 3, "synonym": 2, "other synonym": 4}
+
+    def transform(rows, *_args, **_kwargs):
+        return [
+            {
+                **r,
+                "actions": np.pad(2 * r["actions"] - 1, ((0, 0), (0, 25))),
+                "tokenized_prompt": np.array([tokens[r["prompt"]]]),
+                "tokenized_prompt_mask": np.array([True]),
+                "tokenized_prompt_alt": np.array([tokens[r["prompt_alt"]]]),
+                "tokenized_prompt_alt_mask": np.array([True]),
+            }
+            for r in rows
+        ]
+
+    monkeypatch.setattr(data_loader, "transform_dataset", transform)
+    base = [transform([{"prompt": "original", "prompt_alt": "synonym", "actions": np.zeros((10, 7))}])[0]] * 14
+    dc = SimpleNamespace(verified_triplet_training=True, paired_prompt_path=str(bank))
+    ds = MixedVerifiedPairs(base, tmp_path, dc)
+    for index, expected in [(0, (1, 2, 1)), (7, (1, 2, 3)), (15, (3, 4, 1))]:
+        sample = ds[index]
+        assert (
+            tuple(int(sample[k][0]) for k in ("tokenized_prompt", "tokenized_prompt_alt", "tokenized_prompt_third"))
+            == expected
+        )
+    np.testing.assert_allclose(ds[7]["actions"][:, :7], 1)
+    np.testing.assert_allclose(ds[7]["paired_actions"][:, :7], 5)
+    np.testing.assert_allclose(ds[15]["paired_actions"][:, :7], 1)
+    assert sum(bool(ds[i]["pair_is_negative"]) for i in range(16)) == 2
+    ds[7]["tokenized_prompt_third"][:] = 99
+    assert ds[7]["tokenized_prompt_third"][0] == 3

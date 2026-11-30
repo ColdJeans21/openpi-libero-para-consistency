@@ -71,6 +71,8 @@ RUNS = [
     ("verified_r0_30k", "R0 完整Goal＋验证异义", "Paired FM", 0, DEFAULT, 468.04),
     ("verified_r1_30k", "R1 同数据＋同义Teacher", "Paired FM+Teacher", 1, DEFAULT, 468.04),
     ("verified_r2_30k", "R2 同数据＋异义差分", "Paired FM+Teacher+Diff(0.1)", 1, DEFAULT, 468.04),
+    ("verified_r3_30k", "R3 两元组＋验证三元组", "FM1+mFM3+Teacher12+0.1mDiff13", 1, DEFAULT, 468.04),
+    ("verified_r4_30k", "R4 同R3＋固定语言头", "FM1+mFM3+Teacher12+0.1mDiff13", 1, DEFAULT + " / 独立语言头", 505.788176),
 ]
 
 
@@ -79,6 +81,8 @@ def param_cell(value):
 
 
 def training_data(run):
+    if run in ("verified_r3_30k", "verified_r4_30k"):
+        return "Goal428演示+60训练改写；7:1原始同义对/验证异义三元组（39状态78方向）"
     if run.startswith("verified_"):
         return "Goal428演示+60训练改写；7:1混合双分支成功验证的初始状态异义对"
     if run.startswith("triplet_"):
@@ -165,7 +169,8 @@ def collect():
         else:
             status = "训练/评测中（未出最终结果）"
         if run.startswith("verified_") and not (goal and para and plus):
-            status_path = ROOT / "logs/verified_cfd_v2/STATUS"
+            log_dir = "verified_cfd_r34" if run in ("verified_r3_30k", "verified_r4_30k") else "verified_cfd_v2"
+            status_path = ROOT / "logs" / log_dir / "STATUS"
             stage = status_path.read_text().strip() if status_path.exists() else "待数据验证/冒烟"
             if "TRAINING verified_" in stage and "smoke" not in stage and run not in stage:
                 status = "等待队列；本组尚无完整结果"
