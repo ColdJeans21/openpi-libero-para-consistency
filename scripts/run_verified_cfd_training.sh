@@ -67,7 +67,7 @@ run_train() {
       --log-interval 1 "${wandb[@]}" "${resume[@]}" > "$LOG/train_$run.log" 2>&1
   fi
   test -f "$target/$((steps-1))/_CHECKPOINT_METADATA"
-  cp "$provenance/"* "$target/"
+  if [[ -d "$provenance" ]]; then cp "$provenance/"* "$target/"; fi
   # Reject nonfinite optimizer/loss traces rather than queue the full experiment.
   .venv/bin/python - "$LOG/train_$run.log" <<'PY'
 import re,sys
