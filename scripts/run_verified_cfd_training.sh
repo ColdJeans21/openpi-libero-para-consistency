@@ -2,6 +2,9 @@
 # Launch only after verified collection and source tests have passed.
 set -Eeuo pipefail
 cd /home/gml/xz/openpi
+# User services do not inherit the interactive shell PATH. Evaluation uses uv.
+export PATH="${HOME}/.local/bin:${PATH}"
+command -v uv >/dev/null || { echo "uv is required for downstream evaluation" >&2; exit 1; }
 PHASE="${1:-all}"
 [[ "$PHASE" =~ ^(smoke|all)$ ]]
 START_R="${START_R:-0}"
