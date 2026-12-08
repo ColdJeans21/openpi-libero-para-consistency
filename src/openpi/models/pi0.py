@@ -159,6 +159,8 @@ class Pi0(_model.BaseModel):
         self.semantic_residual_scale = config.semantic_residual_scale
         self.instruction_attention_bias = config.instruction_attention_bias
         self.language_cross_attention = config.language_cross_attention
+        self.visual_query_count = config.visual_query_count
+        self.visual_query_scale = config.visual_query_scale
         paligemma_config = _gemma.get_config(config.paligemma_variant)
         action_expert_config = _gemma.get_config(config.action_expert_variant)
         # TODO: rewrite gemma in NNX. For now, use bridge.
@@ -199,6 +201,21 @@ class Pi0(_model.BaseModel):
                 config.action_dim * self.semantic_rank,
                 kernel_init=nnx.initializers.zeros_init(),
                 bias_init=nnx.initializers.zeros_init(),
+                rngs=rngs,
+            )
+
+        if self.visual_query_count:
+            from openpi.models.visual_query import VisualQueryAdapter
+
+            # Allocate AFTER all original parameters to preserve their RNG draws.
+            self.visual_query = VisualQueryAdapter(
+                paligemma_config.width,
+                action_expert_config.width,
+                count=config.visual_query_count,
+                width=config.visual_query_width,
+                heads=config.visual_query_heads,
+                layers=config.visual_query_layers,
+                condition_on_text=config.visual_query_condition_on_text,
                 rngs=rngs,
             )
 
@@ -316,6 +333,7 @@ class Pi0(_model.BaseModel):
 
     def _predict_action_hidden(self, observation, x_t, time):
         prefix_tokens, prefix_mask, prefix_ar_mask = self.embed_prefix(observation)
+        visual_memory = self._visual_query_memory(observation, prefix_tokens, prefix_mask)
         suffix_tokens, suffix_mask, suffix_ar_mask, adarms_cond = self.embed_suffix(observation, x_t, time)
         input_mask = jnp.concatenate([prefix_mask, suffix_mask], axis=1)
         ar_mask = jnp.concatenate([prefix_ar_mask, suffix_ar_mask], axis=0)
@@ -333,7 +351,33 @@ class Pi0(_model.BaseModel):
                 observation, prefix_tokens.shape[1], input_mask.shape[1], input_mask.shape[1]
             ),
         )
-        return suffix_out[:, -self.action_horizon :]
+        return self._apply_visual_query(suffix_out[:, -self.action_horizon :], visual_memory)
+
+    def _visual_query_memory(self, observation, prefix_tokens, prefix_mask):
+        if not self.visual_query_count or self.visual_query_scale == 0:
+            return None
+        if observation.tokenized_prompt is None or observation.tokenized_prompt_mask is None:
+            raise ValueError("Visual query requires the actual prompt and its mask")
+        length = observation.tokenized_prompt.shape[1]
+        n_visual = prefix_tokens.shape[1] - length
+        cameras = len(observation.images)
+        if length < 1 or n_visual < 1 or n_visual % cameras:
+            raise ValueError("Invalid visual/text prefix boundary")
+        b, _, width = prefix_tokens.shape
+        tokens = observation.tokenized_prompt
+        content = observation.tokenized_prompt_mask & (tokens != 0) & (tokens != 1) & (tokens != 2) & (tokens != 108)
+        return self.visual_query.encode(
+            prefix_tokens[:, :n_visual].reshape(b, cameras, n_visual // cameras, width),
+            prefix_mask[:, :n_visual].reshape(b, cameras, n_visual // cameras),
+            prefix_tokens[:, n_visual:],
+            content,
+            camera_ids=tuple(_model.IMAGE_KEYS.index(name) for name in observation.images),
+        )
+
+    def _apply_visual_query(self, hidden, memory):
+        if memory is None:
+            return hidden
+        return hidden + self.visual_query_scale * self.visual_query.residual(hidden, *memory)
 
     def _instruction_bias(self, observation, prefix_length, query_length, key_length):
         if self.instruction_attention_bias == 0:
@@ -589,6 +633,9 @@ class Pi0(_model.BaseModel):
 
         # first fill KV cache with a forward pass of the prefix
         prefix_tokens, prefix_mask, prefix_ar_mask = self.embed_prefix(observation)
+        # This branch depends on observation/text, not on noisy actions or flow
+        # time. Cache once; only its final action readout runs at each Euler step.
+        visual_memory = self._visual_query_memory(observation, prefix_tokens, prefix_mask)
         prefix_attn_mask = make_attn_mask(prefix_mask, prefix_ar_mask)
         positions = jnp.cumsum(prefix_mask, axis=1) - 1
         _, kv_cache = self.PaliGemma.llm([prefix_tokens, None], mask=prefix_attn_mask, positions=positions)
@@ -629,7 +676,8 @@ class Pi0(_model.BaseModel):
                 ),
             )
             assert prefix_out is None
-            v_t = self._velocity_from_hidden(suffix_out[:, -self.action_horizon :], observation.semantic_features)
+            hidden = self._apply_visual_query(suffix_out[:, -self.action_horizon :], visual_memory)
+            v_t = self._velocity_from_hidden(hidden, observation.semantic_features)
 
             return x_t + dt * v_t, time + dt
 

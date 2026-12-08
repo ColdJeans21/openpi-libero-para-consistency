@@ -84,6 +84,8 @@ def make_att_2d_masks(pad_masks, att_masks):
 class PI0Pytorch(nn.Module):
     def __init__(self, config):
         super().__init__()
+        if config.visual_query_count:
+            raise NotImplementedError("Instruction-conditioned visual query is currently implemented in JAX only")
         self.config = config
         self.pi05 = config.pi05
 

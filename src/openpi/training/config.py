@@ -818,7 +818,48 @@ def _verified_triplet_config(name: str, *, language_head: bool) -> TrainConfig:
     )
 
 
+def _visual_query_config(name: str, *, verified: bool, conditioned: bool) -> TrainConfig:
+    """Preparation only: original paired FM or R3, plus the same small adapter.
+
+    The unconditioned control has an identical parameter tree and visual inputs;
+    only the side branch's instruction mask is disabled. Original language input
+    to PaliGemma remains present in both settings.
+    """
+    base = (
+        _verified_triplet_config(name, language_head=False)
+        if verified
+        else _paired_fm_language_attention_config(name)
+    )
+    model = dataclasses.replace(
+        base.model,
+        language_cross_attention=False,
+        visual_query_count=4,
+        visual_query_width=256,
+        visual_query_heads=4,
+        visual_query_layers=1,
+        visual_query_condition_on_text=conditioned,
+    )
+    return dataclasses.replace(
+        base,
+        model=model,
+        freeze_filter=model.get_freeze_filter(),
+        weight_loader=dataclasses.replace(base.weight_loader, missing_regex=".*lora.*|visual_query/.*"),
+        policy_metadata={
+            **base.policy_metadata,
+            "study": "instruction_visual_query_preparation",
+            "language_cross_attention": False,
+            "visual_query_count": 4,
+            "visual_query_condition_on_text": conditioned,
+            "matched_objective": "r3" if verified else "paired_fm",
+        },
+    )
+
+
 _CONFIGS = [
+    _visual_query_config("pi0_libero_goal_paired_fm_visual_query", verified=False, conditioned=True),
+    _visual_query_config("pi0_libero_goal_paired_fm_visual_query_unconditioned", verified=False, conditioned=False),
+    _visual_query_config("pi0_libero_goal_r3_visual_query", verified=True, conditioned=True),
+    _visual_query_config("pi0_libero_goal_r3_visual_query_unconditioned", verified=True, conditioned=False),
     _verified_cfd_config("pi0_libero_goal_verified_r0", 0.0, 0.0),
     _verified_cfd_config("pi0_libero_goal_verified_r1", 1.0, 0.0),
     _verified_cfd_config("pi0_libero_goal_verified_r2", 1.0, 0.1),

@@ -64,6 +64,15 @@ class Pi0Config(_model.BaseModelConfig):
     language_cross_attention: bool = False
     language_cross_attention_gate: str = "fixed"
 
+    # Opt-in instruction-conditioned visual query side branch (JAX Pi0 only).
+    # Zero count preserves the original parameter tree and computation.
+    visual_query_count: int = 0
+    visual_query_width: int = 256
+    visual_query_heads: int = 4
+    visual_query_layers: int = 1
+    visual_query_condition_on_text: bool = True
+    visual_query_scale: float = 1.0
+
     pytorch_compile_mode: str | None = "max-autotune"
 
     def __post_init__(self):
@@ -107,6 +116,22 @@ class Pi0Config(_model.BaseModelConfig):
             raise ValueError("language_cross_attention_gate must be 'fixed' or 'dynamic'")
         if self.language_cross_attention and self.pi05:
             raise ValueError("The initial language cross-attention experiment supports continuous-state Pi0 only")
+        if self.visual_query_count < 0:
+            raise ValueError("visual_query_count must be non-negative")
+        if (
+            self.visual_query_width <= 0
+            or self.visual_query_width % 4
+            or self.visual_query_heads <= 0
+            or self.visual_query_width % self.visual_query_heads
+            or self.visual_query_layers < 1
+        ):
+            raise ValueError("Invalid visual query width/heads/layers")
+        if not math.isfinite(self.visual_query_scale) or self.visual_query_scale < 0:
+            raise ValueError("visual_query_scale must be finite and non-negative")
+        if self.visual_query_count and (
+            self.pi05 or self.semantic_rank or self.language_cross_attention or self.instruction_attention_bias
+        ):
+            raise ValueError("Visual query initially supports original Pi0 without other language interventions")
         if self.pytorch_compile_mode is not None:
             assert self.pytorch_compile_mode in [
                 "default",
