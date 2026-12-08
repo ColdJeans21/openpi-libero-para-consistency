@@ -10,6 +10,11 @@ PHASE="${1:-all}"
 START_R="${START_R:-0}"
 END_R="${END_R:-2}"
 [[ "$START_R" =~ ^[01234]$ && "$END_R" =~ ^[01234]$ && "$START_R" -le "$END_R" ]]
+TRAIN_SEED="${TRAIN_SEED:-42}"
+RUN_SUFFIX="${RUN_SUFFIX:-}"
+[[ "$TRAIN_SEED" =~ ^[0-9]+$ && "$RUN_SUFFIX" =~ ^[a-zA-Z0-9_]*$ ]]
+# A changed seed must never resume or overwrite a historical seed42 experiment.
+[[ "$TRAIN_SEED" == 42 || "$RUN_SUFFIX" == "_seed${TRAIN_SEED}" ]]
 LOG="${VERIFIED_LOG_DIR:-logs/verified_cfd_v2}"
 PROTOCOL="${VERIFIED_PROTOCOL:-examples/libero_triplets/verified_protocol_v2.md}"
 DATA=/data/openpi_triplets/verified_initial_pairs_v2
@@ -19,7 +24,9 @@ exec 9>logs/verified_cfd_v2/runner.lock
 flock 9
 trap 'echo FAILED_CHECK_LOGS > "$LOG/STATUS"' ERR
 [[ "$(findmnt -n -o TARGET --target "$SSD")" == /data ]]
-[[ -z "$(nvidia-smi --query-compute-apps=pid --format=csv,noheader)" ]] || { echo 'GPU busy; not starting'; exit 1; }
+# Assignment propagates NVML failure; an unavailable driver is not an idle GPU.
+gpu_processes="$(nvidia-smi --query-compute-apps=pid --format=csv,noheader)"
+[[ -z "$gpu_processes" ]] || { echo 'GPU busy; not starting'; exit 1; }
 python3 - "$DATA/manifest.json" <<'PY'
 import json,sys
 m=json.load(open(sys.argv[1]))
@@ -35,6 +42,11 @@ run_train() {
   target="$SSD/$cfg/$run"
   provenance="${target}.provenance"
   link="$PWD/checkpoints/$cfg/$run"
+  if [[ -f "$provenance/TRAINING_SEED.txt" ]]; then
+    [[ "$(cat "$provenance/TRAINING_SEED.txt")" == "$TRAIN_SEED" ]] || { echo 'Seed mismatch'; return 1; }
+  elif [[ -d "$target" && "$TRAIN_SEED" != 42 ]]; then
+    echo "Existing non-default seed run lacks seed provenance: $target"; return 1
+  fi
   mkdir -p "$(dirname "$target")" "$(dirname "$link")"
   if [[ -L "$link" ]]; then [[ "$(readlink "$link")" == "$target" ]];
   elif [[ -e "$link" ]]; then echo "Unexpected checkpoint path $link"; return 1;
@@ -48,6 +60,7 @@ run_train() {
     local wandb=(--no-wandb-enabled)
     if [[ "$steps" == 30000 ]]; then wandb=(--wandb-enabled); fi
     mkdir -p "$provenance"
+    printf '%s\n' "$TRAIN_SEED" > "$provenance/TRAINING_SEED.txt"
     if [[ ! -f "$provenance/CODE_START_COMMIT.txt" ]]; then
       git rev-parse HEAD > "$provenance/CODE_START_COMMIT.txt"
       cp "$PROTOCOL" "$provenance/EXPERIMENT_PROTOCOL.md"
@@ -66,7 +79,7 @@ run_train() {
       WANDB_MODE="${WANDB_MODE:-online}" WANDB_ENTITY=xzzsryouxiwang-shenzhen-university \
       .venv/bin/python scripts/train.py "$cfg" --checkpoint-base-dir "$SSD" --exp-name "$run" \
       --num-train-steps "$steps" --save-interval "$save_interval" --keep-period "$keep_period" \
-      --num-workers "${OPENPI_NUM_WORKERS:-2}" \
+      --num-workers "${OPENPI_NUM_WORKERS:-2}" --seed "$TRAIN_SEED" \
       --log-interval 1 "${wandb[@]}" "${resume[@]}" > "$LOG/train_$run.log" 2>&1
   fi
   test -f "$target/$((steps-1))/_CHECKPOINT_METADATA"
@@ -89,7 +102,7 @@ PY
 for r in 0 1 2 3 4; do
   (( r >= START_R && r <= END_R )) || continue
   cfg="pi0_libero_goal_verified_r$r"
-  run="verified_r${r}_smoke20"
+  run="verified_r${r}_smoke20${RUN_SUFFIX}"
   if [[ ! -f "$SSD/$cfg/$run/SMOKE_PASSED" ]]; then
     run_train "$cfg" "$run" 20
     date --iso-8601=seconds > "$SSD/$cfg/$run/SMOKE_PASSED"
@@ -100,7 +113,7 @@ echo ALL_GPU_SMOKES_PASSED > "$LOG/STATUS"
 for r in 0 1 2 3 4; do
   (( r >= START_R && r <= END_R )) || continue
   cfg="pi0_libero_goal_verified_r$r"
-  run="verified_r${r}_30k"
+  run="verified_r${r}_30k${RUN_SUFFIX}"
   run_train "$cfg" "$run" 30000
   echo "EVALUATING $run" > "$LOG/STATUS"
   env RUN_NAME="$run" CONFIG_NAME="$cfg" CHECKPOINT_ROOT="$PWD/checkpoints/$cfg/$run" \

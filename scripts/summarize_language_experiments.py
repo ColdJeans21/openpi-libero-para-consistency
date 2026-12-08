@@ -6,6 +6,7 @@ import datetime
 import io
 import json
 from pathlib import Path
+import statistics
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORTS = ROOT / "reports"
@@ -73,6 +74,8 @@ RUNS = [
     ("verified_r2_30k", "R2 同数据＋异义差分", "Paired FM+Teacher+Diff(0.1)", 1, DEFAULT, 468.04),
     ("verified_r3_30k", "R3 两元组＋验证三元组", "FM1+mFM3+Teacher12+0.1mDiff13", 1, DEFAULT, 468.04),
     ("verified_r4_30k", "R4 同R3＋固定语言头", "FM1+mFM3+Teacher12+0.1mDiff13", 1, DEFAULT + " / 独立语言头", 505.788176),
+    ("verified_r3_30k_seed43", "R3 重复实验（训练seed43）", "FM1+mFM3+Teacher12+0.1mDiff13", 1, DEFAULT, 468.04),
+    ("verified_r3_30k_seed44", "R3 重复实验（训练seed44）", "FM1+mFM3+Teacher12+0.1mDiff13", 1, DEFAULT, 468.04),
 ]
 
 
@@ -81,7 +84,7 @@ def param_cell(value):
 
 
 def training_data(run):
-    if run in ("verified_r3_30k", "verified_r4_30k"):
+    if run.startswith("verified_r3_30k") or run == "verified_r4_30k":
         return "Goal428演示+60训练改写；7:1原始同义对/验证异义三元组（39状态78方向）"
     if run.startswith("verified_"):
         return "Goal428演示+60训练改写；7:1混合双分支成功验证的初始状态异义对"
@@ -176,6 +179,11 @@ def collect():
                 status = "等待队列；本组尚无完整结果"
             else:
                 status = "新实验；" + stage
+            if run.startswith("verified_r3_30k_seed"):
+                seed = run.rsplit("seed", 1)[1]
+                seed_status = ROOT / f"logs/r3_multiseed/seed{seed}/STATUS"
+                queue = read(ROOT / "logs/r3_multiseed/queue_status.json") or {}
+                status = seed_status.read_text().strip() if seed_status.exists() else queue.get("state", "已计划；尚未启动")
         rows.append(
             {
                 "run": run,
@@ -205,6 +213,39 @@ def source_link(value, label):
     if value is None:
         return f"{label}未测/未完成"
     return f"[{label}]({value['source'].removeprefix('reports/')})"
+
+
+def multiseed_text(rows):
+    by_run = {row["run"]: row for row in rows}
+    lines = [
+        "## R3多训练seed重复实验（42/43/44）",
+        "",
+        "仅改变训练seed，固定数据构造、损失、模型、30k预算及最终29999检查点；评测seed均为7。"
+        "seed43/44排在现有IJCNN核心实验和base-reference评测完成后，先独立20步冒烟再正式训练。"
+        "检查点存新SSD，各seed独立命名；当前不新增匹配baseline训练。",
+        "",
+        "| 训练seed | Goal | Para | Plus Goal-language | 状态 |",
+        "| --- | ---: | ---: | ---: | --- |",
+    ]
+    complete = []
+    for seed in (42, 43, 44):
+        run = "verified_r3_30k" + (f"_seed{seed}" if seed != 42 else "")
+        row = by_run[run]
+        lines.append(f"| {seed} | {cell(row['goal'])} | {cell(row['para'])} | {cell(row['plus'])} | {row['status']} |")
+        if all(row[k] is not None for k in ("goal", "para", "plus")):
+            complete.append(row)
+    lines.extend(["", f"完整评测训练seed数：{len(complete)}/3。"])
+    if len(complete) >= 2:
+        scores = []
+        for key in ("goal", "para", "plus"):
+            values = [100 * row[key]["rate"] for row in complete]
+            scores.append(f"{key}: {statistics.mean(values):.2f}% ± {statistics.stdev(values):.2f}pp")
+        lines.extend(["", "已完成seed的均值 ± 样本标准差（不是置信区间）：" + "；".join(scores) + "。"])
+    else:
+        lines.extend(["", "不足两个完整seed，暂不计算跨seed标准差；缺失结果不填0。"])
+    lines.extend(["", "本实验检验R3的跨seed可重复性，不能独自证明相对baseline的提升与seed无关；"
+                  "仍需匹配baseline的多seed对照。seed42曾恢复训练并重建数据迭代器，保留该执行差异。", ""])
+    return "\n".join(lines)
 
 
 def write_report():
@@ -326,6 +367,8 @@ def write_report():
 更新时间：__NOW__。本文件由 `scripts/summarize_language_experiments.py` 从本地原始JSON重新生成；机器可读版本：[all_language_experiments.csv](all_language_experiments.csv)。最后一节为所有方法的大表，缺失结果保留为空。
 
 __LOCAL_VERIFIED_ANALYSIS__
+
+__MULTISEED__
 
 ## 1. 要解决的问题与当前 insight
 
@@ -459,6 +502,7 @@ __TABLE__
         replacements[f"__TEA_{key}__"] = delta("para_aug_lam0_30k", "teacher_consistency_lam1_30k", benchmark)
     for key, value in replacements.items():
         text = text.replace(key, value)
+    text = text.replace("__MULTISEED__", multiseed_text(rows))
     (REPORTS / "ALL_EXPERIMENTS_METHODS_AND_RESULTS.md").write_text(text.lstrip(), encoding="utf-8")
     (REPORTS / "all_language_experiments.csv").write_text(out.getvalue(), encoding="utf-8")
     print(f"Generated ledger: {len(rows)} controlled/queued methods plus four historical references")
