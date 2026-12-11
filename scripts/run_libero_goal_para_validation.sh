@@ -24,6 +24,9 @@ LOG_ROOT="${LOG_ROOT:-${ROOT}/logs/validation/${RUN_NAME}}"
 
 read -r -a STEPS <<< "${STEPS_STRING}"
 SERVER_PID=""
+# An isolated worktree may reuse an installed Python without uv syncing it.
+PYTHON_RUN=(uv run)
+if [[ -n "${OPENPI_PYTHON:-}" ]]; then PYTHON_RUN=("${OPENPI_PYTHON}"); fi
 
 timestamp() {
   date --iso-8601=seconds
@@ -96,6 +99,7 @@ run_goal() {
     -e PYOPENGL_PLATFORM=egl \
     -e PYTHONPATH=/app:/app/packages/openpi-client/src:/app/third_party/libero \
     -v "${ROOT}:/app" \
+    -v "${LIBERO_RUNTIME_ROOT:-${ROOT}/third_party/libero}:/app/third_party/libero:ro" \
     -v "${ROOT}/data:/data" \
     --entrypoint /.venv/bin/python \
     libero:latest \
@@ -139,6 +143,7 @@ run_para() {
     -e PYTHONPATH=/app/third_party/libero:/app/packages/openpi-client/src \
     -v "${LIBERO_PARA_ROOT}:/para:ro" \
     -v "${ROOT}:/app" \
+    -v "${LIBERO_RUNTIME_ROOT:-${ROOT}/third_party/libero}:/app/third_party/libero:ro" \
     --entrypoint /.venv/bin/python \
     libero:latest \
     /app/examples/libero_para/eval_openpi.py \
@@ -167,7 +172,7 @@ log_to_wandb() {
     return
   fi
 
-  if uv run scripts/log_validation_to_wandb.py \
+  if "${PYTHON_RUN[@]}" scripts/log_validation_to_wandb.py \
     --checkpoint-dir "${CHECKPOINT_ROOT}" \
     --checkpoint-step "${step}" \
     --libero-goal-summary "${step_dir}/libero_goal_seed${SEED}.json" \
@@ -199,10 +204,10 @@ for step in "${STEPS[@]}"; do
   server_log="${LOG_ROOT}/server_step${step}.log"
   echo "[$(timestamp)] step ${step}: starting policy server"
   if [[ -n "${ATTENTION_MODEL:-}" ]]; then
-    policy_command=(uv run scripts/serve_attention_policy.py --model "${ATTENTION_MODEL}" \
+    policy_command=("${PYTHON_RUN[@]}" scripts/serve_attention_policy.py --model "${ATTENTION_MODEL}" \
       --checkpoint "${CHECKPOINT_ROOT}/${step}" --beta "${ATTENTION_BETA:?}" --port "${PORT}")
   else
-    policy_command=(uv run scripts/serve_policy.py --port "${PORT}" policy:checkpoint \
+    policy_command=("${PYTHON_RUN[@]}" scripts/serve_policy.py --port "${PORT}" policy:checkpoint \
       --policy.config="${CONFIG_NAME}" --policy.dir="${CHECKPOINT_ROOT}/${step}")
   fi
   setsid env \

@@ -20,6 +20,9 @@ else
   LOG_ROOT="${LOG_ROOT:-${ROOT}/logs/libero_plus_language_smoke_${MAX_TASKS}}"
 fi
 SERVER_PID=""
+# An isolated worktree may reuse an installed Python without uv syncing it.
+PYTHON_RUN=(uv run)
+if [[ -n "${OPENPI_PYTHON:-}" ]]; then PYTHON_RUN=("${OPENPI_PYTHON}"); fi
 
 if [[ -n "${RUN_SPECS_OVERRIDE:-}" ]]; then
   # One newline-delimited `run_name|config_name|checkpoint_dir` entry per run.
@@ -117,10 +120,10 @@ PY
   eval_log="${LOG_ROOT}/${run_name}_seed${SEED}.log"
   echo "[$(timestamp)] ${run_name}: starting policy server"
   if [[ -n "${ATTENTION_MODEL:-}" ]]; then
-    policy_command=(uv run scripts/serve_attention_policy.py --model "${ATTENTION_MODEL}" \
+    policy_command=("${PYTHON_RUN[@]}" scripts/serve_attention_policy.py --model "${ATTENTION_MODEL}" \
       --checkpoint "${checkpoint_dir}" --beta "${ATTENTION_BETA:?}" --port "${PORT}")
   else
-    policy_command=(uv run scripts/serve_policy.py --port "${PORT}" policy:checkpoint \
+    policy_command=("${PYTHON_RUN[@]}" scripts/serve_policy.py --port "${PORT}" policy:checkpoint \
       --policy.config="${config_name}" --policy.dir="${checkpoint_dir}")
   fi
   setsid env \
@@ -145,6 +148,7 @@ PY
     -e PYOPENGL_PLATFORM=egl \
     -e PYTHONPATH=/app:/app/packages/openpi-client/src:/app/third_party/libero \
     -v "${ROOT}:/app" \
+    -v "${LIBERO_RUNTIME_ROOT:-${ROOT}/third_party/libero}:/app/third_party/libero:ro" \
     -v "${LIBERO_PLUS_ROOT}:/libero-plus:ro" \
     --entrypoint /.venv/bin/python \
     libero:latest \
