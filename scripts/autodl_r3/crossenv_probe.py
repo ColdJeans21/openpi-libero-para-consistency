@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import itertools
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -50,8 +51,13 @@ def fixtures(output):
 def probe(checkpoint, fixture, output):
     import jax
 
+    import openpi.models.pi0 as pi0
     from openpi.policies import policy_config
     from openpi.training import config
+
+    expected = os.environ.get("OPENPI_EXPECTED_SOURCE_ROOT")
+    if expected and not Path(pi0.__file__).resolve().is_relative_to(Path(expected).resolve()):
+        raise RuntimeError("policy import did not use the pinned source snapshot")
 
     cfg = config.get_config("pi0_libero_goal_verified_r3")
     policy = policy_config.create_trained_policy(cfg, checkpoint)
@@ -78,7 +84,16 @@ def probe(checkpoint, fixture, output):
                 }
             )
     Path(output).write_text(
-        json.dumps({"fixture_sha256": digest(fixture), "devices": str(jax.devices()), "rows": rows}, allow_nan=False)
+        json.dumps(
+            {
+                "fixture_sha256": digest(fixture),
+                "devices": str(jax.devices()),
+                "rows": rows,
+                "model_source": str(Path(pi0.__file__).resolve()),
+                "model_source_sha256": digest(pi0.__file__),
+            },
+            allow_nan=False,
+        )
     )
 
 

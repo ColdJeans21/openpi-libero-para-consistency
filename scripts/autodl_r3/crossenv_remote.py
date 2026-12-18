@@ -31,6 +31,19 @@ def check_reference(expected, actual):
         raise ValueError("reference parameter/normalization hashes differ")
 
 
+def repository_changes(project, overlay, plan, digest):
+    bad = [
+        name
+        for name, expected in plan["source_overlay"].items()
+        if not (overlay / name).is_file() or digest(overlay / name) != expected
+    ]
+    for name, expected in plan["repository_hashes"].items():
+        base = overlay if name.startswith("src/openpi/") else project
+        if not (base / name).is_file() or digest(base / name) != expected:
+            bad.append(name)
+    return sorted(set(bad))
+
+
 def main():
     if Path(__file__).resolve().parent != RUNTIME or Path.cwd() != PROJECT or socket.gethostname() != HOST:
         raise RuntimeError("unexpected diagnostic instance or directory")
@@ -68,15 +81,26 @@ def main():
         XLA_PYTHON_CLIENT_PREALLOCATE="false",
         HF_HUB_OFFLINE="1",
         WANDB_MODE="offline",
-        PYTHONPATH=":".join(str(PROJECT / p) for p in ("third_party/libero", "src", "packages/openpi-client/src", ".")),
+        PYTHONPATH=str(RUNTIME / "source/src")
+        + ":"
+        + ":".join(str(PROJECT / p) for p in ("third_party/libero", "src", "packages/openpi-client/src", ".")),
+        OPENPI_EXPECTED_SOURCE_ROOT=str(RUNTIME / "source/src"),
     )
     ok = False
     try:
         plan = json.loads((RUNTIME / "plan.json").read_text())
         if plan["purpose"] != "crossenv_reference_only" or plan["allow_training"] is not False:
             raise ValueError("not the approved reference-only diagnostic")
-        changes = [name for name, value in plan["repository_hashes"].items() if digest(PROJECT / name) != value]
-        (RUNTIME / "repository_audit.json").write_text(json.dumps({"mismatches": changes}))
+        changes = repository_changes(PROJECT, RUNTIME / "source", plan, digest)
+        (RUNTIME / "repository_audit.json").write_text(
+            json.dumps(
+                {
+                    "mismatches": changes,
+                    "model_source": str(RUNTIME / "source/src/openpi"),
+                    "cloud_checkout_modified": False,
+                }
+            )
+        )
         if changes:
             raise ValueError("repository differs; do not silently change evaluation code: " + str(changes))
         if digest(RUNTIME / "fixtures.npz") != plan["fixture_sha256"]:

@@ -12,6 +12,7 @@ import pytest
 from scripts.autodl_r3 import crossenv
 from scripts.autodl_r3 import crossenv_remote
 from scripts.autodl_r3.crossenv_probe import compare
+from scripts.autodl_r3.crossenv_probe import digest
 from scripts.autodl_r3.crossenv_probe import manifest
 
 
@@ -126,7 +127,18 @@ def test_finished_local_queue_is_not_restarted(tmp_path, monkeypatch):
 
 def test_upload_includes_only_parameters_and_assets(tmp_path, monkeypatch):
     client = Mock(ssh=["ssh"])
-    run = Mock()
+    created = []
+
+    def remote(code):
+        if ".mkdir(parents=True,exist_ok=True)" in code and "/reference/29999" in code:
+            created.append(True)
+
+    def rsync(*_args, **_kwargs):
+        if not created:
+            raise FileNotFoundError("remote reference parent missing")
+
+    client.python.side_effect = remote
+    run = Mock(side_effect=rsync)
     monkeypatch.setattr(subprocess, "run", run)
     crossenv.upload(client, tmp_path)
     command = run.call_args.args[0]
@@ -169,3 +181,26 @@ def test_monitor_reconnects_then_verifies_and_acknowledges_exactly_once(tmp_path
     assert json.loads((tmp_path / "finished.json").read_text())["verified"] is True
     crossenv.monitor(tmp_path)
     assert deploy.call_count == 2  # one refused connection plus one launch, never a duplicate run
+
+
+def test_isolated_model_snapshot_ignores_cloud_extension_but_catches_changed_eval(tmp_path):
+    project, overlay = tmp_path / "cloud", tmp_path / "overlay"
+    model, evaluation = "src/openpi/models/pi0.py", "examples/libero/main.py"
+    for root, name, content in (
+        (project, model, "unrelated extension"),
+        (overlay, model, "measured baseline"),
+        (project, evaluation, "same evaluation"),
+    ):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+    plan = {
+        "source_overlay": {model: digest(overlay / model)},
+        "repository_hashes": {model: digest(overlay / model), evaluation: digest(project / evaluation)},
+    }
+    assert crossenv_remote.repository_changes(project, overlay, plan, digest) == []
+    assert (project / model).read_text() == "unrelated extension"
+    (project / evaluation).write_text("different protocol")
+    assert crossenv_remote.repository_changes(project, overlay, plan, digest) == [evaluation]
+    (overlay / model).write_text("corrupted snapshot")
+    assert model in crossenv_remote.repository_changes(project, overlay, plan, digest)

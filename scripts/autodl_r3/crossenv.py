@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import time
 
@@ -65,7 +66,8 @@ def render(runtime):
         "本轮不训练、不改损失、不改语言头。\n\n"
         "## 自动执行顺序\n\n"
         "1. 浏览器现有等卡程序负责原实例开机，本机服务每20秒尝试固定SSH；未上线不会另租实例。\n"
-        "2. 核对实例、GPU空闲和仓库文件哈希，启动独立Codex只读核查。\n"
+        "2. 核对实例、GPU空闲和评测文件哈希；模型使用本机固定的独立源码快照，"
+        "校验其全部文件并检查实际导入位置，保留云端原工作区。启动独立Codex只读核查。\n"
         "3. 云端现有seed43 15k模型先跑同一固定输入探针，传输seed42 30k参考模型的params/assets。\n"
         "4. 校验参考模型每个文件SHA-256，在两端用同一NPZ观测、指令和噪声比较动作。"
         "本机参考来自GPU；两个训练观测仅用于数值探针，不估计任务成功率。\n"
@@ -143,6 +145,12 @@ def prepare(runtime):
     reference_manifest = json.loads((runtime / "reference_manifest.json").read_text())
     if manifest(REFERENCE) != reference_manifest:
         raise ValueError("local reference checkpoint changed")
+    # Pin the exact locally measured model without rewriting the cloud checkout.
+    snapshot = runtime / "source_snapshot/src/openpi"
+    if snapshot.exists():
+        shutil.rmtree(snapshot)
+    shutil.copytree(PROJECT / "src/openpi", snapshot, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    overlay = {str(p.relative_to(runtime / "source_snapshot")): digest(p) for p in snapshot.rglob("*") if p.is_file()}
     plan = {
         "purpose": "crossenv_reference_only",
         "allow_training": False,
@@ -156,7 +164,11 @@ def prepare(runtime):
         "maximum_session_hours": 6,
         "reference_upload_timeout_seconds": 2400,
         "notification_model": notification_model(),
+        "source_overlay": overlay,
     }
+    repair = wake.read(runtime / "repair_source_mismatch.json")
+    if repair:
+        plan["retry_source_mismatch_started"] = repair["started"]
     wake.atomic(runtime / "plan.json", plan)
     env = {key: os.environ[key] for key in wake.PROXY_KEYS if key in os.environ}
     if env:
@@ -178,7 +190,30 @@ def identity(pid):
 D.mkdir(parents=True,exist_ok=True)
 lock=(D/'deploy.lock').open('a');fcntl.flock(lock,fcntl.LOCK_EX)
 if (D/'state.json').exists():
- print(json.dumps({'state':'EXISTING'}));sys.exit()
+ state=json.loads((D/'state.json').read_text())
+ plan=json.loads(payload.get('plan.json','{}'))
+ retry=(plan.get('retry_source_mismatch_started')==state.get('started')
+        and plan.get('retry_source_mismatch_started') is not None
+        and not state.get('complete')
+        and 'repository differs; do not silently change evaluation code:' in state.get('error',''))
+ if not retry:
+  print(json.dumps({'state':'EXISTING'}));sys.exit()
+ info=json.loads((D/'driver.pid').read_text()) if (D/'driver.pid').exists() else {}
+ if info and identity(info['pid'])==info:
+  print(json.dumps({'state':'EXISTING'}));sys.exit()
+ try:
+  jobs=subprocess.check_output(['nvidia-smi','--query-compute-apps=pid','--format=csv,noheader,nounits'],text=True,stderr=subprocess.DEVNULL).strip()
+ except (FileNotFoundError,subprocess.CalledProcessError):
+  print(json.dumps({'state':'NO_GPU'}));sys.exit()
+ if jobs:
+  print(json.dumps({'state':'GPU_BUSY'}));sys.exit()
+ archive=D.with_name(D.name+'_source_mismatch_'+str(int(__import__('time').time())))
+ D.rename(archive)
+ D.mkdir()
+ # Copy just the prepared, audited source and observations into the fresh attempt.
+ __import__('shutil').copytree(archive/'source',D/'source')
+ __import__('shutil').copy2(archive/'fixtures.npz',D/'fixtures.npz')
+ (D/'previous_attempt.json').write_text(json.dumps({'archive':str(archive),'started':state['started']}))
 if (D/'driver.pid').exists():
  info=json.loads((D/'driver.pid').read_text())
  if identity(info['pid'])==info:
@@ -219,6 +254,9 @@ def deploy(client, runtime):
     payload["plan.json"] = (runtime / "plan.json").read_text()
     # Fixtures are uploaded before the detached watchdog starts.
     client.python("from pathlib import Path; Path(" + repr(REMOTE) + ").mkdir(parents=True,exist_ok=True)")
+    snapshot = runtime / "source_snapshot"
+    command = copy_command(client, str(snapshot) + "/", local.HOST + ":" + REMOTE + "/source/")
+    subprocess.run(command, timeout=120, check=True, stdout=subprocess.DEVNULL)
     subprocess.run(
         copy_command(client, str(runtime / "fixtures.npz"), local.HOST + ":" + REMOTE + "/fixtures.npz"),
         timeout=120,
@@ -228,8 +266,12 @@ def deploy(client, runtime):
 
 
 def upload(client, runtime):
+    client.python(
+        "from pathlib import Path; Path(" + repr(REMOTE + "/reference/29999") + ").mkdir(parents=True,exist_ok=True)"
+    )
     command = copy_command(client, str(REFERENCE) + "/", local.HOST + ":" + REMOTE + "/reference/29999/")
     command[1:1] = ["--include=params/***", "--include=assets/***", "--exclude=*"]
+    command.insert(4, "--info=progress2")
     # No optimizer states and no source/dataset payloads are transferred.
     with (runtime / "upload.log").open("a") as log:
         subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=2300, check=True)
