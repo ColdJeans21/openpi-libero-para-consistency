@@ -373,3 +373,21 @@ def test_remote_controller_upgrade_code_is_syntactically_valid():
     compile(local.DEPLOY, "DEPLOY", "exec")
     compile(local.SNAPSHOT, "SNAPSHOT", "exec")
     assert wake.next_event({"complete": False, "stage": "SHUTDOWN_REQUESTED"}, launched=True, history={}) == "error"
+
+
+def test_completed_report_preserves_analysis_and_does_not_wait_for_first_step(tmp_path):
+    from scripts.autodl_r3 import report
+
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    project = tmp_path / "project"
+    (project / "reports").mkdir(parents=True)
+    (runtime / "progress.json").write_text('{"stage":"SAVED","complete":true,"details":{}}')
+    (runtime / "automation.json").write_text('{"state":"SSH_UNREACHABLE_AFTER_VERIFIED_TRANSFER"}')
+    (runtime / "analysis_appendix.md").write_text("## Local analysis\n\nSaved conclusions.\n")
+    report.render(runtime, project)
+    text = (project / "reports/AUTODL_R3_SEED43_CONTINUATION_20261218.md").read_text()
+    assert "两阶段训练与评测均已完成" in text
+    assert "等待该阶段的首个训练步" not in text
+    assert "SSH_UNREACHABLE_AFTER_VERIFIED_TRANSFER" in text
+    assert "Saved conclusions." in text

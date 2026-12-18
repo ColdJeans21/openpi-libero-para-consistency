@@ -369,6 +369,7 @@ def main():
                         "time": time.time(),
                     },
                 )
+                report.render(runtime, args.project)
                 break
             if isinstance(exc, RemoteCommandError):
                 record(runtime, "automation", {"state": "BLOCKED", "error": str(exc)[-400:], "time": time.time()})

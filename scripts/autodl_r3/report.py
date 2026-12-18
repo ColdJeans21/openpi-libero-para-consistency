@@ -59,11 +59,19 @@ def render(runtime=None, project=None):
             + f" | {stage} |"
         )
     step = data.get("details", {}).get("step")
+    if step is not None:
+        progress_text = f"最近报告的训练步数为 `{step}`"
+    elif data.get("complete"):
+        progress_text = "两阶段训练与评测均已完成"
+    elif data.get("stage") == "EVALUATING":
+        progress_text = f"正在评测累计 {data.get('details', {}).get('target')} 步的检查点"
+    else:
+        progress_text = "等待该阶段的首个训练步"
     text = (
         "# AutoDL R3 seed43 训练长度对照\n\n"
         "本轮从4999号检查点恢复，依次训练到10k、15k，每阶段评测Goal100、Para100、Plus Goal-language410，评测seed为7。"
         "最终保存、回传并校验后关机。实验结果和本报告只保存在本地。\n\n"
-        f"更新于 {time.strftime('%F %T %z')}。当前阶段为 `{data.get('stage')}`，已报告步数为 `{step if step is not None else '等待首步'}`。\n\n"
+        f"更新于 {time.strftime('%F %T %z')}。当前阶段为 `{data.get('stage')}`，{progress_text}。\n\n"
         "## 同协议结果\n\n| 训练长度 | Goal | Para | Plus Goal-language | 状态 |\n| --- | ---: | ---: | ---: | --- |\n"
         + "\n".join(rows)
         + "\n\n"
@@ -86,9 +94,24 @@ def render(runtime=None, project=None):
     state = read(runtime / "automation.json")
     if state:
         text += f"\n本机监控状态为 `{state.get('state')}`。SSH不可达仅表示连接中断，不能单独证明平台已停止计费。\n"
+    receipt = read(runtime / "transfer_verified.json")
+    if receipt.get("verified"):
+        text += (
+            f"\n回传校验回执已记录 {len(receipt.get('files', {}))} 份结果文件的哈希，见 `transfer_verified.json`。\n"
+        )
+    wake_events = read(runtime / "wake_events.json")
+    if wake_events:
+        text += (
+            "\nCodex唤醒记录为 "
+            + "、".join(f"`{key}={value.get('state')}`" for key, value in wake_events.items())
+            + "，原因见同目录的 `wake_*.log`。\n"
+        )
     text += "\n## 本地证据\n\n- `logs/autodl_r3_seed43_5k/continue_1217/progress.json` 为远程状态镜像。\n- 同目录的 `cloud/` 保存训练日志、诊断数据与评测结果。\n- `transfer_verified.json` 记录两阶段六套评测文件的校验回执。\n- `wake_events.json` 与 `wake_online.log` 记录会话唤醒结果。\n"
     if data.get("error"):
         text += "\n当前异常记录如下。\n\n```text\n" + data["error"] + "\n```\n"
+    appendix = runtime / "analysis_appendix.md"
+    if appendix.is_file():
+        text += "\n" + appendix.read_text()
     temp = report.with_suffix(".tmp")
     temp.write_text(text)
     temp.replace(report)
