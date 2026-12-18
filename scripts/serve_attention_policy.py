@@ -31,12 +31,15 @@ class EvaluationNoisePolicy:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", choices=("fm", "teacher"), required=True)
+    parser.add_argument("--model", choices=("fm", "teacher", "r3"), required=True)
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--beta", type=float, default=0)
     parser.add_argument("--port", type=int, default=8010)
     args = parser.parse_args()
-    name = "pi0_libero_goal_lora_canonical" if args.model == "fm" else "pi0_libero_goal_lora_consistency"
+    name = {"fm": "pi0_libero_goal_lora_canonical", "teacher": "pi0_libero_goal_lora_consistency",
+            "r3": "pi0_libero_goal_verified_r3"}[args.model]
+    if args.model == "r3" and args.beta != 0:
+        parser.error("R3 validation uses its original architecture with beta=0")
     cfg = config.get_config(name)
     model = dataclasses.replace(cfg.model, instruction_attention_bias=args.beta)
     if args.model == "teacher":
@@ -52,6 +55,7 @@ def main():
         "action_horizon": model.action_horizon,
         "action_dim": model.action_dim,
         "checkpoint": args.checkpoint,
+        "config_name": name,
         "matched_evaluation_noise": True,
     }
     # A counterfactual episode can spend a long time in MuJoCo between policy

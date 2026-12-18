@@ -116,6 +116,8 @@ def notification_model():
 
 def prepare(runtime):
     runtime.mkdir(parents=True, exist_ok=True)
+    if wake.read(runtime / "finished.json").get("superseded"):
+        raise ValueError("Full checkpoint replication was cancelled by the user; use the targeted alignment workflow")
     required = ("fixtures.npz", "local_probe.json", "reference_manifest.json")
     if any(not (runtime / name).is_file() for name in required):
         raise ValueError("local checkpoint manifest, fixtures and action probe must finish before arming")

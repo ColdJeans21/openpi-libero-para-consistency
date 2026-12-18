@@ -83,7 +83,7 @@ def main():
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--audit-dir", type=Path, required=True)
     parser.add_argument("--split", choices=("dev", "test"), required=True)
-    parser.add_argument("--model", choices=("fm", "teacher"), required=True)
+    parser.add_argument("--model", choices=("fm", "teacher", "r3"), required=True)
     parser.add_argument("--beta", type=float, required=True)
     parser.add_argument("--port", type=int, default=8010)
     parser.add_argument("--max-steps", type=int, default=300)
