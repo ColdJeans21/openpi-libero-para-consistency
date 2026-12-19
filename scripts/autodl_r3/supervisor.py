@@ -66,7 +66,12 @@ def best_checkpoint(target, root=None):
     """Only this approved run's seed43 directories participate in recovery."""
     root = CHECKPOINTS if root is None else root
     candidates = []
-    for name in ("autodl_train_5k_seed43", "autodl_r3_s43_to_10000_1217", "autodl_r3_s43_to_15000_1217"):
+    for name in (
+        "autodl_train_5k_seed43",
+        "autodl_r3_s43_to_10000_1217",
+        "autodl_r3_s43_to_15000_1217",
+        "autodl_r3_s43_to_30000_1217",
+    ):
         folder = root / name
         if not folder.is_dir():
             continue
