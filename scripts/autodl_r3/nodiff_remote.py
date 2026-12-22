@@ -10,7 +10,10 @@ import socket
 import time
 import traceback
 
-from visual_remote import finite_training
+try:
+    from .visual_remote import finite_training
+except ImportError:
+    from visual_remote import finite_training
 
 ROOT = Path("/root/autodl-tmp")
 PROJECT = ROOT / "openpi"
@@ -19,6 +22,17 @@ VARIANTS = {
     "plain": ("pi0_libero_goal_verified_r3", "r3_nodiff_seed43"),
     "query": ("pi0_libero_goal_r3_visual_query", "r3_query_nodiff_seed43"),
 }
+
+
+def stage_evaluation_helpers(runtime, stage):
+    for name in ("server.py", "client.sh"):
+        source = runtime / name
+        if not source.is_file():
+            raise FileNotFoundError("missing evaluation helper: " + str(source))
+        target = stage / name
+        if target.exists() and target.read_bytes() != source.read_bytes():
+            raise ValueError("evaluation helper changed: " + str(target))
+        shutil.copy2(source, target)
 
 
 def main():
@@ -65,6 +79,7 @@ def main():
                 raise RuntimeError("less than 65GiB free")
             stage = RUNTIME / variant
             stage.mkdir(exist_ok=True)
+            stage_evaluation_helpers(RUNTIME, stage)
             d.D = stage
             d.state = {"completed": {}, "started": time.time(), "variant": variant}
             (stage / "30000").mkdir(exist_ok=True)

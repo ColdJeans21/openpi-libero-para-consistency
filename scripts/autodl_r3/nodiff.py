@@ -22,6 +22,36 @@ VARIANTS = {
     "query": ("pi0_libero_goal_r3_visual_query", "r3_query_nodiff_seed43"),
 }
 DEPLOY = visual.DEPLOY.replace(visual.REMOTE, REMOTE).replace("visual_remote.py", "nodiff_remote.py")
+DEPLOY = (
+    DEPLOY.replace(
+        "if read('state.json').get('error'):raise RuntimeError('previous visual-query job failed; inspect it before retry')",
+        r"""repair=False
+if read('state.json').get('error'):
+ log=D/'plain/30000/main.log'
+ expected="can't open file '"+str(D/'plain/server.py')+"': [Errno 2]"
+ cp=Path('/root/autodl-tmp/checkpoints/pi0_libero_goal_verified_r3/r3_nodiff_seed43_30k/29999')
+ if not log.is_file() or expected not in log.read_text() or not all((cp/k).is_file() for k in
+  ('_CHECKPOINT_METADATA','params/_METADATA','params/manifest.ocdbt','train_state/_METADATA','train_state/manifest.ocdbt')):
+  raise RuntimeError('unknown failure; inspect rather than restart paid training')
+ repair=True""",
+    )
+    .replace(
+        "for name,content in payload.items():",
+        r"""if repair:
+ import shutil,time
+ archive=D/'repairs'/('missing_eval_helpers_'+str(time.time_ns()));archive.mkdir(parents=True)
+ for name in ('state.json','mirrored.ok','nodiff_remote.py','plain/state.json','plain/30000/main.log','plain/30000/extra.log'):
+  src=D/name
+  if src.exists():
+   dst=archive/name;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(src,dst)
+   if name in ('state.json','mirrored.ok','plain/state.json'):src.unlink()
+for name,content in payload.items():""",
+    )
+    .replace(
+        "if dst.exists() and dst.read_text()!=content:raise ValueError('frozen run assets changed: '+name)",
+        "if dst.exists() and dst.read_text()!=content and not (repair and name=='nodiff_remote.py'):raise ValueError('frozen run assets changed: '+name)",
+    )
+)
 UNIT = "autodl-r3-nodiff.service"
 
 
